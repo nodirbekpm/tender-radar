@@ -105,6 +105,27 @@ def test_eis_region_from_address(address, expected):
     assert EISSource._region_from_address(address) == expected
 
 
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("КАМЧАТСКИЙ КРАЙ", "Камчатский край"),
+        ("Камчатский край", "Камчатский край"),
+        ("МАГАДАНСКАЯ ОБЛАСТЬ", "Магаданская область"),
+        ("Магаданская обл", "Магаданская область"),
+        ("Еврейская Аобл", "Еврейская автономная область"),
+        ("ЧУКОТСКИЙ АВТОНОМНЫЙ ОКРУГ", "Чукотский автономный округ"),
+        ("г Москва", "Москва"),
+        ("Москва", "Москва"),
+        ("Респ Татарстан", "Республика Татарстан"),
+        ("РЕСПУБЛИКА САХА (ЯКУТИЯ)", "Республика Саха (Якутия)"),
+        ("", ""),
+    ],
+)
+def test_eis_region_normalisation(raw, expected):
+    """The same region must end up as one value, or filtering splits it."""
+    assert EISSource.normalize_region(raw) == expected
+
+
 def test_eis_money_parsing_variants():
     assert EISSource._parse_money("1 234 567,89 ₽") == Decimal("1234567.89")
     assert EISSource._parse_money("189 680,00 ₽") == Decimal("189680.00")

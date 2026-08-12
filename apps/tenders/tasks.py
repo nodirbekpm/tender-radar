@@ -45,6 +45,34 @@ def collect_all_sources() -> dict:
     return summary
 
 
+@shared_task(name="tenders.download_pending_documents")
+def download_pending_documents(limit: int = 200) -> dict:
+    """Drain documents that collection did not have time to download.
+
+    A collection run caps its downloads so one tender with hundreds of
+    attachments cannot stall the cycle; this task picks up the remainder.
+    """
+    from .models import TenderDocument
+    from .services import download_document
+
+    pending = TenderDocument.objects.filter(
+        is_downloaded=False, download_error=""
+    ).order_by("tender_id", "pk")[:limit]
+
+    stored = duplicates = failed = 0
+    for document in pending:
+        if download_document(document):
+            stored += 1
+        elif TenderDocument.objects.filter(pk=document.pk).exists():
+            failed += 1
+        else:
+            duplicates += 1
+
+    summary = {"stored": stored, "duplicates": duplicates, "failed": failed}
+    logger.info("download_pending_documents: %s", summary)
+    return summary
+
+
 @shared_task(
     name="tenders.collect_single_source",
     bind=True,

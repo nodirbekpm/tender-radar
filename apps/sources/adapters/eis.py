@@ -171,7 +171,7 @@ class EISSource(BaseSource):
                 if region:
                     break
         if region:
-            tender.region = region[:255]
+            tender.region = self.normalize_region(region)[:255]
 
         # The card had no "Объект закупки" — take the subject from the notice.
         if tender.title == tender.number or not tender.title:
@@ -195,6 +195,49 @@ class EISSource(BaseSource):
                 if key and key not in found:
                     found[key] = self._text(value_node)
         return found
+
+    # 44-FZ and 223-FZ pages spell the same region differently
+    # ("МАГАДАНСКАЯ ОБЛАСТЬ", "Магаданская обл"). Without one spelling the
+    # region filter would split a single region across several values.
+    _REGION_EXPANSIONS = (
+        (r"\bа\.?\s*обл\.?\b", "автономная область"),
+        (r"\bавт\.?\s*окр\.?\b", "автономный округ"),
+        (r"\bао\b", "автономный округ"),
+        (r"\bобл\.?\b", "область"),
+        (r"\bресп\.?\b", "республика"),
+        (r"\bкр\.?\b", "край"),
+    )
+    _FEDERAL_CITIES = {
+        "москва": "Москва",
+        "санкт-петербург": "Санкт-Петербург",
+        "севастополь": "Севастополь",
+    }
+
+    @classmethod
+    def normalize_region(cls, value: str) -> str:
+        """Return one canonical spelling for a federal subject."""
+        text = re.sub(r"\s+", " ", value or "").strip().strip(",.").lower()
+        if not text:
+            return ""
+
+        text = re.sub(r"^г\.?\s+", "", text)  # "г Москва" -> "москва"
+        text = re.sub(r"\s+г\.?$", "", text)  # "Москва г" -> "москва"
+        if text in cls._FEDERAL_CITIES:
+            return cls._FEDERAL_CITIES[text]
+
+        for pattern, replacement in cls._REGION_EXPANSIONS:
+            text = re.sub(pattern, replacement, text)
+        text = re.sub(r"\s+", " ", text).strip()
+
+        # A parenthesised alternative name is a proper noun too:
+        # "республика саха (якутия)" -> "... (Якутия)"
+        text = re.sub(r"\(\s*(\w)", lambda m: "(" + m.group(1).upper(), text)
+
+        # "республика татарстан" -> "Республика Татарстан"
+        if text.startswith("республика "):
+            rest = text[len("республика "):]
+            return "Республика " + rest[:1].upper() + rest[1:]
+        return text[:1].upper() + text[1:]
 
     @staticmethod
     def _region_from_address(address: str) -> str:

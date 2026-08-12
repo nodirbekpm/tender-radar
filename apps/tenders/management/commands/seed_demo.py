@@ -168,6 +168,19 @@ class Command(BaseCommand):
             },
         )
 
+        # Collection caps its downloads, so drain the backlog in between runs.
+        documents_schedule, _ = CrontabSchedule.objects.get_or_create(
+            minute="*/15", hour="*", day_of_week="*", day_of_month="*", month_of_year="*"
+        )
+        PeriodicTask.objects.update_or_create(
+            name="Download pending documents (every 15 min)",
+            defaults={
+                "crontab": documents_schedule,
+                "task": "tenders.download_pending_documents",
+                "enabled": True,
+            },
+        )
+
     def _seed_tenders(self, sources: dict[str, Source]):
         for code, source in sources.items():
             if code == "eis":
