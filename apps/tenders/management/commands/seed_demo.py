@@ -1,17 +1,22 @@
 """Idempotent demo seeder.
 
 Creates:
-  * Source rows for EIS + every registered commercial stub.
+  * Source rows for EIS + every registered commercial adapter.
   * An admin superuser and a demo user (demo sees ONLY EIS).
   * The hourly Celery-beat periodic task.
   * Tenders: a live EIS fetch first; if that yields nothing (offline), it
-    falls back to bundled real-shaped EIS samples so the demo is never empty.
+    falls back to bundled real-shaped samples so the demo is never empty.
+
+Passwords come from DJANGO_SUPERUSER_PASSWORD and DEMO_USER_PASSWORD. When
+those are unset a random password is generated and printed once — no
+credential is stored in this repository.
 
 Safe to run repeatedly.
 """
 from __future__ import annotations
 
 import os
+import secrets
 
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -37,6 +42,10 @@ SOURCE_NAMES = {
 class Command(BaseCommand):
     help = "Seed demo data: sources, users, permissions, periodic task, tenders."
 
+    # Passwords set during this run, reported at the end (None = left alone).
+    _admin_password: str | None = None
+    _demo_password: str | None = None
+
     def handle(self, *args, **options):
         self.stdout.write("Seeding sources ...")
         sources = self._seed_sources()
@@ -51,14 +60,33 @@ class Command(BaseCommand):
         self._seed_tenders(sources)
 
         self.stdout.write(self.style.SUCCESS("Demo seed complete."))
-        self.stdout.write(
-            "  Admin login: %s / %s"
-            % (
-                os.environ.get("DJANGO_SUPERUSER_USERNAME", "admin"),
-                os.environ.get("DJANGO_SUPERUSER_PASSWORD", "REDACTED-DEMO-PASSWORD"),
+        self._report_credentials(admin, demo)
+
+    def _report_credentials(self, admin: User, demo: User) -> None:
+        """Print the credentials this run actually set.
+
+        Passwords are generated unless supplied through the environment, and
+        they are shown here only — nothing is written to the repository.
+        """
+        self.stdout.write("")
+        self.stdout.write(self.style.MIGRATE_HEADING("Accounts"))
+        for user, password, note in (
+            (admin, self._admin_password, "all sources, admin panel"),
+            (demo, self._demo_password, "EIS only"),
+        ):
+            if password:
+                self.stdout.write(f"  {user.username} / {password}   ({note})")
+            else:
+                self.stdout.write(
+                    f"  {user.username}   (existing account, password unchanged; {note})"
+                )
+        if self._admin_password or self._demo_password:
+            self.stdout.write(
+                self.style.WARNING(
+                    "  Store these now — they are not saved anywhere. Set "
+                    "DJANGO_SUPERUSER_PASSWORD / DEMO_USER_PASSWORD to choose them."
+                )
             )
-        )
-        self.stdout.write("  Demo login: demo / REDACTED-DEMO-PASSWORD  (EIS only)")
 
     # ------------------------------------------------------------------ #
 
@@ -80,28 +108,46 @@ class Command(BaseCommand):
 
     def _seed_users(self, eis: Source) -> tuple[User, User]:
         admin_username = os.environ.get("DJANGO_SUPERUSER_USERNAME", "admin")
-        admin_password = os.environ.get("DJANGO_SUPERUSER_PASSWORD", "REDACTED-DEMO-PASSWORD")
-        admin, created = User.objects.get_or_create(
-            username=admin_username,
-            defaults={"is_staff": True, "is_superuser": True, "email": "admin@example.local"},
-        )
-        if created:
-            admin.set_password(admin_password)
-            admin.save()
 
-        demo, created = User.objects.get_or_create(
-            username="demo",
-            defaults={"is_staff": False, "is_superuser": False, "email": "demo@example.local"},
+        admin, self._admin_password = self._ensure_user(
+            admin_username,
+            os.environ.get("DJANGO_SUPERUSER_PASSWORD", ""),
+            is_staff=True,
+            is_superuser=True,
+            email="admin@example.local",
         )
-        if created:
-            demo.set_password("REDACTED-DEMO-PASSWORD")
-            demo.save()
+        demo, self._demo_password = self._ensure_user(
+            "demo",
+            os.environ.get("DEMO_USER_PASSWORD", ""),
+            is_staff=False,
+            is_superuser=False,
+            email="demo@example.local",
+        )
 
         # Demo user sees ONLY EIS.
         UserSourcePermission.objects.update_or_create(
             user=demo, source=eis, defaults={"can_view": True, "granted_by": admin}
         )
         return admin, demo
+
+    @staticmethod
+    def _ensure_user(username: str, password: str, **defaults) -> tuple[User, str | None]:
+        """Create the account if missing and return the password to report.
+
+        A password is set when the account is created, or when one was given
+        explicitly through the environment. For an account that already exists
+        and no password was supplied, the stored password is left alone and
+        ``None`` is returned so the command does not print a credential that
+        would not actually work.
+        """
+        user, created = User.objects.get_or_create(username=username, defaults=defaults)
+        if not created and not password:
+            return user, None
+
+        password = password or secrets.token_urlsafe(12)
+        user.set_password(password)
+        user.save()
+        return user, password
 
     def _seed_periodic_task(self):
         from django_celery_beat.models import CrontabSchedule, PeriodicTask
