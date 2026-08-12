@@ -18,7 +18,7 @@ class TenderSerializer(serializers.ModelSerializer):
         model = Tender
         fields = [
             "id", "source_code", "source_name", "external_id", "number",
-            "title", "customer", "price", "region", "fz_type", "url",
+            "title", "customer", "price", "region", "status", "fz_type", "url",
             "published_at", "deadline_at", "documents",
             "first_seen_at", "updated_at",
         ]

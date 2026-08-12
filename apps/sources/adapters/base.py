@@ -16,6 +16,8 @@ from tenacity import (
     wait_exponential,
 )
 
+from ..tls import ca_bundle
+
 logger = logging.getLogger("apps.sources")
 
 
@@ -38,6 +40,7 @@ class NormalizedTender:
     customer: str = ""
     price: Decimal | None = None
     region: str = ""
+    status: str = ""  # procurement stage, e.g. "Работа комиссии"
     fz_type: str = ""  # "44", "223" or ""
     url: str = ""
     published_at: datetime | None = None
@@ -93,6 +96,7 @@ class BaseSource(ABC):
     def _session(self) -> requests.Session:
         session = requests.Session()
         session.headers.update(self.BROWSER_HEADERS)
+        session.verify = ca_bundle()
         proxies = self._proxies()
         if proxies:
             session.proxies.update(proxies)

@@ -42,7 +42,10 @@ class EISSource(BaseSource):
     # Each FZ maps to the results-page query flag.
     _FEEDS = (("44", "fz44"), ("223", "fz223"))
 
-    # Enrich each tender with its real attachment files (extra request/tender).
+    # Each enrichment costs one extra request per tender: the notice page
+    # supplies region (and the subject when the card lacks one), the documents
+    # tab supplies the real attachment files.
+    enrich_notice = True
     enrich_documents = True
 
     def fetch(self, limit: int = 30) -> list[NormalizedTender]:
@@ -59,6 +62,10 @@ class EISSource(BaseSource):
 
         if not tenders and errors:
             raise SourceFetchError("All EIS feeds failed: " + "; ".join(errors))
+
+        if self.enrich_notice:
+            for tender in tenders:
+                self._enrich_notice(tender)
 
         if self.enrich_documents:
             for tender in tenders:
@@ -99,11 +106,12 @@ class EISSource(BaseSource):
         if not reg_number:
             return None
 
-        title = (
-            self._block_value(card, "Объект закупки")
-            or self._text(card.select_one(".registry-entry__header-mid__title"))
-            or "(без названия)"
-        )
+        # "Объект закупки" is the real subject. It is absent on some cards
+        # (e.g. single-supplier purchases), where the notice heading is the
+        # best available name. The mid-header holds the procurement *stage*
+        # ("Работа комиссии"), never a subject — it becomes `status` instead.
+        title = self._block_value(card, "Объект закупки") or self._notice_name(card)
+        status = self._text(card.select_one(".registry-entry__header-mid__title"))
         customer = self._customer(card)
         price = self._parse_money(self._text(card.select_one(".price-block__value")))
         published_at = self._card_date(card, "Размещено")
@@ -113,10 +121,11 @@ class EISSource(BaseSource):
         return NormalizedTender(
             external_id=reg_number,
             number=reg_number,
-            title=title,
+            title=title or reg_number,
             customer=customer,
             price=price,
-            region="",  # not on the results card; can be enriched from detail later
+            region="",  # filled in by _enrich_notice
+            status=status,
             fz_type=fz_type,
             url=urljoin(BASE, notice_url) if notice_url else "",
             published_at=published_at,
@@ -124,6 +133,84 @@ class EISSource(BaseSource):
             documents=[],
             raw={"documents_url": documents_url, "notice_url": notice_url},
         )
+
+    def _notice_name(self, card) -> str:
+        """Heading of the notice, minus the leading law prefix.
+
+        Example: "44-ФЗ Электронный аукцион" -> "Электронный аукцион".
+        """
+        heading = self._text(card.select_one(".registry-entry__header-top__title"))
+        return re.sub(r"^\s*\d{2,3}-ФЗ\s*", "", heading).strip()
+
+    # Label/value conventions used by the 44-FZ and 223-FZ notice pages.
+    _NOTICE_LABEL_PAIRS = (
+        ("section__title", "section__info"),
+        ("common-text__title", "common-text__value"),
+    )
+    _SUBJECT_LABELS = ("Объект закупки", "Наименование объекта закупки", "Предмет договора")
+    _ADDRESS_LABELS = ("Место нахождения", "Почтовый адрес")
+
+    def _enrich_notice(self, tender: NormalizedTender) -> None:
+        """Read the notice page for the region (and subject, when the card
+        did not carry one). Best-effort: failures leave the tender as-is.
+        """
+        if not tender.url:
+            return
+        try:
+            html = self.http_get(tender.url).text
+        except SourceFetchError as exc:
+            logger.info("Notice fetch failed for %s: %s", tender.external_id, exc)
+            return
+
+        labels = self._notice_labels(BeautifulSoup(html, "html.parser"))
+
+        region = labels.get("Регион", "")
+        if not region:
+            for label in self._ADDRESS_LABELS:
+                region = self._region_from_address(labels.get(label, ""))
+                if region:
+                    break
+        if region:
+            tender.region = region[:255]
+
+        # The card had no "Объект закупки" — take the subject from the notice.
+        if tender.title == tender.number or not tender.title:
+            for label in self._SUBJECT_LABELS:
+                if labels.get(label):
+                    tender.title = labels[label]
+                    break
+
+    def _notice_labels(self, soup) -> dict[str, str]:
+        """Collect label -> value pairs from a notice page."""
+        found: dict[str, str] = {}
+        for title_cls, value_cls in self._NOTICE_LABEL_PAIRS:
+            for title_node in soup.find_all(class_=title_cls):
+                parent = title_node.parent
+                value_node = (
+                    parent.find(class_=value_cls) if parent else None
+                ) or title_node.find_next(class_=value_cls)
+                if value_node is None:
+                    continue
+                key = self._text(title_node)
+                if key and key not in found:
+                    found[key] = self._text(value_node)
+        return found
+
+    @staticmethod
+    def _region_from_address(address: str) -> str:
+        """Pull the federal subject out of a Russian postal address.
+
+        "Российская Федерация, 693010, Сахалинская обл, Южно-Сахалинск г, ..."
+        -> "Сахалинская обл"
+        """
+        if not address:
+            return ""
+        for part in (p.strip() for p in address.split(",")):
+            if re.search(r"\b(обл|область|край|респ|республика|АО|автономн\w*|округ)\b", part, re.I):
+                return part
+            if re.search(r"\b(Москва|Санкт-Петербург|Севастополь)\b", part, re.I):
+                return part
+        return ""
 
     def _enrich_documents(self, tender: NormalizedTender) -> None:
         """Fetch the documents tab and attach real file links. Best-effort."""

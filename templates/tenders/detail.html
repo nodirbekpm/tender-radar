@@ -27,6 +27,7 @@
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Customer</dt><dd class="mt-1">{{ tender.customer|default:"—" }}</dd></div>
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Initial price (NMC)</dt><dd class="mt-1 font-medium tabular-nums">{% if tender.price is not None %}{{ tender.price|floatformat:2|intcomma }} ₽{% else %}—{% endif %}</dd></div>
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Region</dt><dd class="mt-1">{{ tender.region|default:"—" }}</dd></div>
+    <div><dt class="text-xs uppercase tracking-wide text-slate-400">Stage</dt><dd class="mt-1">{{ tender.status|default:"—" }}</dd></div>
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Law</dt><dd class="mt-1">{{ tender.get_fz_type_display|default:"—" }}</dd></div>
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Published</dt><dd class="mt-1">{{ tender.published_at|date:"Y-m-d H:i"|default:"—" }}</dd></div>
     <div><dt class="text-xs uppercase tracking-wide text-slate-400">Deadline</dt><dd class="mt-1">{{ tender.deadline_at|date:"Y-m-d H:i"|default:"—" }}</dd></div>

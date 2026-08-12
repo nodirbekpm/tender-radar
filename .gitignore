@@ -15,6 +15,9 @@ env/
 staticfiles/
 media/
 
+# Generated at runtime by apps/sources/tls.py (certifi + Russian Trusted CA)
+certs/_combined_ca_bundle.pem
+
 .idea/
 .vscode/
 *.log

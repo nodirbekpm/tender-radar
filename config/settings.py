@@ -186,6 +186,13 @@ HTTP_MAX_RETRIES = int(os.environ.get("HTTP_MAX_RETRIES", "3"))
 # Optional proxy for geo-restricted sources, e.g. http://user:pass@host:port
 # or socks5://host:port (needs `requests[socks]`). Empty = direct connection.
 HTTP_PROXY_URL = os.environ.get("HTTP_PROXY_URL", "")
+# Extra certificate authority for Russian government sources (zakupki.gov.ru is
+# signed by the Russian Trusted CA, absent from certifi and OS trust stores).
+# Merged with certifi for this project's requests only — the machine's trust
+# store is left untouched. Set to an empty value to use certifi alone.
+SOURCE_CA_BUNDLE = os.environ.get(
+    "SOURCE_CA_BUNDLE", str(BASE_DIR / "certs" / "russian_trusted_ca.pem")
+)
 TENDER_FETCH_PAGE_SIZE = int(os.environ.get("TENDER_FETCH_PAGE_SIZE", "30"))
 TENDER_FETCH_CRON_MINUTE = os.environ.get("TENDER_FETCH_CRON_MINUTE", "0")
 TENDER_FETCH_CRON_HOUR = os.environ.get("TENDER_FETCH_CRON_HOUR", "*")

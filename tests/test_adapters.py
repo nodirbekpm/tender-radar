@@ -64,6 +64,47 @@ def test_eis_parses_results_card():
     assert "documents.html" in t.raw["documents_url"]
 
 
+def test_eis_card_stage_becomes_status_not_title():
+    """The mid-header holds the procurement stage, never the subject."""
+    html = SAMPLE_CARD.replace(
+        '<div class="registry-entry__header-mid__title">Закупка услуг</div>',
+        '<div class="registry-entry__header-mid__title">Работа комиссии</div>',
+    )
+    tender = EISSource()._parse_results(html, "44")[0]
+    assert tender.status == "Работа комиссии"
+    assert tender.title == "Поставка расходных материалов"
+
+
+def test_eis_title_falls_back_to_notice_name_without_subject():
+    """Cards without "Объект закупки" use the notice heading, not the stage."""
+    html = """
+    <div class="search-registry-entry-block">
+      <div class="registry-entry__header-top__title">44-ФЗ Электронный аукцион</div>
+      <div class="registry-entry__header-mid__number">
+        <a href="https://zakupki.gov.ru/x?regNumber=0145300025026000003">№ 0145300025026000003</a>
+      </div>
+      <div class="registry-entry__header-mid__title">Определение поставщика завершено</div>
+    </div>
+    """
+    tender = EISSource()._parse_results(html, "44")[0]
+    assert tender.title == "Электронный аукцион"
+    assert tender.status == "Определение поставщика завершено"
+
+
+@pytest.mark.parametrize(
+    "address,expected",
+    [
+        ("Российская Федерация, 693010, Сахалинская обл, Южно-Сахалинск г, УЛ ГОРЬКОГО", "Сахалинская обл"),
+        ("Российская Федерация, 683000, Камчатский край, Петропавловск-Камчатский г", "Камчатский край"),
+        ("Российская Федерация, 101000, г Москва, ул Тверская", "г Москва"),
+        ("Российская Федерация, Респ Татарстан, Казань г", "Респ Татарстан"),
+        ("", ""),
+    ],
+)
+def test_eis_region_from_address(address, expected):
+    assert EISSource._region_from_address(address) == expected
+
+
 def test_eis_money_parsing_variants():
     assert EISSource._parse_money("1 234 567,89 ₽") == Decimal("1234567.89")
     assert EISSource._parse_money("189 680,00 ₽") == Decimal("189680.00")

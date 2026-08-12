@@ -53,6 +53,48 @@ def test_download_uses_real_title_as_filename(eis_source):
 
 
 @responses.activate
+def test_identical_content_is_deduplicated(eis_source):
+    """EIS republishes the same file per amendment; identical bytes = one doc."""
+    tender = Tender.objects.create(source=eis_source, external_id="T9", title="t")
+    first = TenderDocument.objects.create(
+        tender=tender, url="https://example.com/v1/file.html", title="TZ.docx"
+    )
+    second = TenderDocument.objects.create(
+        tender=tender, url="https://example.com/v2/file.html", title="TZ.docx"
+    )
+    responses.add(responses.GET, first.url, body=b"same bytes", status=200)
+    responses.add(responses.GET, second.url, body=b"same bytes", status=200)
+
+    assert download_document(first) is True
+    assert download_document(second) is False  # duplicate, dropped
+
+    assert TenderDocument.objects.filter(tender=tender).count() == 1
+    kept = TenderDocument.objects.get(tender=tender)
+    assert kept.content_hash
+    kept.file.delete(save=False)
+
+
+@responses.activate
+def test_revised_document_is_kept(eis_source):
+    """Same name but different bytes is a revision — both are kept."""
+    tender = Tender.objects.create(source=eis_source, external_id="T10", title="t")
+    first = TenderDocument.objects.create(
+        tender=tender, url="https://example.com/a/file.html", title="Doc.docx"
+    )
+    second = TenderDocument.objects.create(
+        tender=tender, url="https://example.com/b/file.html", title="Doc.docx"
+    )
+    responses.add(responses.GET, first.url, body=b"version one", status=200)
+    responses.add(responses.GET, second.url, body=b"version two, revised", status=200)
+
+    assert download_document(first) is True
+    assert download_document(second) is True
+    assert TenderDocument.objects.filter(tender=tender).count() == 2
+    for doc in TenderDocument.objects.filter(tender=tender):
+        doc.file.delete(save=False)
+
+
+@responses.activate
 def test_download_document_respects_size_limit(eis_source, settings):
     settings.DOCUMENT_MAX_BYTES = 10
     doc = _doc(eis_source, url="https://example.com/big.pdf")

@@ -5,6 +5,7 @@ the Celery task interchangeably.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -19,6 +20,7 @@ from django.utils import timezone
 
 from apps.sources.adapters import NormalizedTender, SourceFetchError, get_adapter
 from apps.sources.models import Source
+from apps.sources.tls import ca_bundle
 
 from .models import Tender, TenderDocument
 
@@ -60,6 +62,7 @@ def download_document(document: TenderDocument) -> bool:
                 ),
             },
             proxies={"http": proxy, "https": proxy} if proxy else None,
+            verify=ca_bundle(),
         )
         resp.raise_for_status()
 
@@ -72,15 +75,35 @@ def download_document(document: TenderDocument) -> bool:
             chunks.append(chunk)
         content = b"".join(chunks)
 
+        # EIS republishes the full document set with every amendment, so the
+        # same file arrives under several URLs. Identical bytes are the same
+        # document: keep one copy and drop the repeat.
+        digest = hashlib.sha256(content).hexdigest()
+        twin = (
+            TenderDocument.objects.filter(
+                tender_id=document.tender_id, content_hash=digest, is_downloaded=True
+            )
+            .exclude(pk=document.pk)
+            .first()
+        )
+        if twin is not None:
+            logger.info(
+                "Duplicate document for tender %s (same content as #%s): %s",
+                document.tender_id, twin.pk, document.url,
+            )
+            document.delete()
+            return False
+
         filename = _resolve_filename(document)
         document.file.save(filename, ContentFile(content), save=False)
         document.is_downloaded = True
+        document.content_hash = digest
         document.content_type = resp.headers.get("Content-Type", "")[:200]
         document.file_size = total
         document.fetched_at = timezone.now()
         document.download_error = ""
         document.save(update_fields=[
-            "file", "is_downloaded", "content_type", "file_size",
+            "file", "is_downloaded", "content_hash", "content_type", "file_size",
             "fetched_at", "download_error",
         ])
         logger.info("Downloaded document %s (%d bytes)", document.url, total)
@@ -110,6 +133,7 @@ def upsert_tender(source: Source, item: NormalizedTender) -> bool:
         "customer": item.customer or "",
         "price": item.price,
         "region": item.region or "",
+        "status": item.status or "",
         "fz_type": item.fz_type or "",
         "url": item.url or "",
         "published_at": item.published_at,

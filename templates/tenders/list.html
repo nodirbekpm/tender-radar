@@ -92,6 +92,7 @@
           <td class="px-4 py-3 max-w-md align-top">
             <a href="{% url 'tenders:detail' tender.pk %}" class="hover:underline">{{ tender.title|truncatechars:100 }}</a>
             {% if tender.customer %}<div class="text-xs text-slate-400 mt-0.5">{{ tender.customer|truncatechars:64 }}</div>{% endif %}
+            {% if tender.status %}<div class="text-[11px] text-slate-400 mt-1">{{ tender.status }}</div>{% endif %}
           </td>
           <td class="px-4 py-3 whitespace-nowrap align-top">
             {% if tender.fz_type %}<span class="inline-flex rounded-md bg-brand-50 text-brand-700 px-2 py-0.5 text-xs font-medium">{{ tender.get_fz_type_display }}</span>{% else %}<span class="text-slate-300">—</span>{% endif %}

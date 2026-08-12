@@ -31,6 +31,10 @@ class Tender(models.Model):
         help_text="Initial (maximum) contract price (NMC), if known.",
     )
     region = models.CharField(max_length=255, blank=True)
+    status = models.CharField(
+        max_length=120, blank=True,
+        help_text="Procurement stage reported by the source, e.g. 'Работа комиссии'.",
+    )
     fz_type = models.CharField(
         max_length=8, choices=FZType.choices, blank=True, default=FZType.OTHER
     )
@@ -83,6 +87,10 @@ class TenderDocument(models.Model):
     # Locally stored copy of the document.
     file = models.FileField(upload_to=tender_document_path, blank=True, null=True)
     is_downloaded = models.BooleanField(default=False)
+    content_hash = models.CharField(
+        max_length=64, blank=True, db_index=True,
+        help_text="SHA-256 of the stored file; identical bytes are the same document.",
+    )
     content_type = models.CharField(max_length=200, blank=True)
     file_size = models.PositiveBigIntegerField(null=True, blank=True)
     fetched_at = models.DateTimeField(null=True, blank=True)
